@@ -128,6 +128,17 @@ project_attribute :: proc(ctx: ^mu.Context, obj: ^Ast_Object, parent: ^Ast_Objec
 		initial := setting_child(obj, "initial value")
 		if initial != nil {
 			project_expression(ctx, initial, Parent_Info{obj, "initial value"}, Parent_Info{})
+			// Show inferred type annotation
+			inferred := type_of(initial, rental_ast)
+			old_type_text := ctx.style.colors[.TEXT]
+			if inferred == nil {
+				ctx.style.colors[.TEXT] = {220, 60, 60, 255}
+				mu.label(ctx, ": type error")
+			} else {
+				ctx.style.colors[.TEXT] = {140, 140, 140, 255}
+				mu.label(ctx, fmt.tprintf(": %s", dsl_type_name(inferred)))
+			}
+			ctx.style.colors[.TEXT] = old_type_text
 		} else {
 			mu.label(ctx, "\u27E8expression\u27E9")
 		}
@@ -206,9 +217,12 @@ project_expression :: proc(ctx: ^mu.Context, expr: ^Ast_Object, parent_info: Par
 		left_parent := Parent_Info{expr, "left"}
 		right_parent := Parent_Info{expr, "right"}
 
+		// Highlight operator in red if there's a type error
+		op_has_issue := has_issue(expr, "operator")
+
 		project_expr_child(ctx, left, op, left_parent, parent_info)
 		old_text := ctx.style.colors[.TEXT]
-		ctx.style.colors[.TEXT] = {200, 200, 100, 255}
+		ctx.style.colors[.TEXT] = {220, 60, 60, 255} if op_has_issue else {200, 200, 100, 255}
 		mu.label(ctx, operator_symbol(op))
 		ctx.style.colors[.TEXT] = old_text
 		project_expr_child(ctx, right, op, right_parent, parent_info)

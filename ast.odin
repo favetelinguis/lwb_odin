@@ -41,6 +41,90 @@ operator_precedence :: proc(op: Operator) -> int {
 	return 0
 }
 
+Builtin_Type :: enum {
+	Amount,
+	Percentage,
+	Date_Range,
+	Boolean,
+}
+
+// nil means "no type" / type error / unknown
+DSL_Type :: union {
+	Builtin_Type,
+}
+
+attribute_type_to_dsl_type :: proc(type_str: string) -> DSL_Type {
+	switch type_str {
+	case "amount":     return Builtin_Type.Amount
+	case "percentage": return Builtin_Type.Percentage
+	case "date range": return Builtin_Type.Date_Range
+	case "boolean":    return Builtin_Type.Boolean
+	}
+	return nil
+}
+
+type_of :: proc(expr: ^Ast_Object, root: ^Ast_Object) -> DSL_Type {
+	if expr == nil do return nil
+	switch expr.concept {
+	case .Number:
+		return Builtin_Type.Amount
+	case .Attribute_Reference:
+		ref := setting_reference(expr, "attribute")
+		target := resolve_reference(ref, root)
+		if target == nil do return nil
+		return attribute_type_to_dsl_type(setting_string(target, "type"))
+	case .Binary_Expression:
+		left := setting_child(expr, "left")
+		right := setting_child(expr, "right")
+		left_type := type_of(left, root)
+		right_type := type_of(right, root)
+		op := Operator(setting_int(expr, "operator"))
+		return result_type_for_operator(op, left_type, right_type)
+	case .Placeholder:
+		return nil
+	case .Record_Type, .Data_Attribute, .Business_Rule, .Increment_Effect:
+		return nil
+	}
+	return nil
+}
+
+result_type_for_operator :: proc(op: Operator, left, right: DSL_Type) -> DSL_Type {
+	l, l_ok := left.(Builtin_Type)
+	r, r_ok := right.(Builtin_Type)
+	if !l_ok || !r_ok do return nil
+
+	switch op {
+	case .Add, .Subtract:
+		if l == .Amount && r == .Amount do return Builtin_Type.Amount
+		if l == .Percentage && r == .Percentage do return Builtin_Type.Percentage
+	case .Multiply:
+		if l == .Amount && r == .Percentage do return Builtin_Type.Amount
+		if l == .Percentage && r == .Amount do return Builtin_Type.Amount
+	case .Divide:
+		if l == .Amount && r == .Amount do return Builtin_Type.Percentage
+	}
+	return nil
+}
+
+are_types_equal :: proc(a, b: DSL_Type) -> bool {
+	a_bt, a_ok := a.(Builtin_Type)
+	b_bt, b_ok := b.(Builtin_Type)
+	if !a_ok || !b_ok do return false
+	return a_bt == b_bt
+}
+
+dsl_type_name :: proc(t: DSL_Type) -> string {
+	bt, ok := t.(Builtin_Type)
+	if !ok do return "unknown"
+	switch bt {
+	case .Amount:     return "Amount"
+	case .Percentage: return "Percentage"
+	case .Date_Range: return "Date Range"
+	case .Boolean:    return "Boolean"
+	}
+	return "unknown"
+}
+
 Ast_Reference :: struct {
 	ref: string, // target object ID
 }

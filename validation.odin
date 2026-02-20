@@ -37,6 +37,7 @@ collect_issues_recursive :: proc(obj: ^Ast_Object, root: ^Ast_Object, issues: ^[
 	case .Attribute_Reference:
 		check_reference(obj, root, issues)
 	case .Binary_Expression:
+		check_binary_expression(obj, root, issues)
 		left := setting_child(obj, "left")
 		right := setting_child(obj, "right")
 		if left != nil do collect_issues_recursive(left, root, issues)
@@ -126,6 +127,34 @@ has_issue :: proc(obj: ^Ast_Object, setting: string) -> bool {
 		}
 	}
 	return false
+}
+
+// Check binary expression for type errors
+check_binary_expression :: proc(obj: ^Ast_Object, root: ^Ast_Object, issues: ^[dynamic]Issue) {
+	left := setting_child(obj, "left")
+	right := setting_child(obj, "right")
+	left_type := type_of(left, root)
+	right_type := type_of(right, root)
+
+	// Only report if both operands have known types but combination is invalid
+	_, l_ok := left_type.(Builtin_Type)
+	_, r_ok := right_type.(Builtin_Type)
+	if !l_ok || !r_ok do return
+
+	op := Operator(setting_int(obj, "operator"))
+	result := result_type_for_operator(op, left_type, right_type)
+	if result == nil {
+		append(issues, Issue{
+			message = fmt.tprintf(
+				"Type error: %s %s %s is not valid",
+				dsl_type_name(left_type),
+				operator_symbol(op),
+				dsl_type_name(right_type),
+			),
+			object  = obj,
+			setting = "operator",
+		})
+	}
 }
 
 // Get all issues for a given object and setting
