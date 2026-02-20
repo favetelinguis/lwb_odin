@@ -37,6 +37,12 @@ generate_code :: proc(root: ^Ast_Object) -> string {
 		generate_record_type(&b, root)
 		strings.write_byte(&b, '\n')
 		generate_default_proc(&b, root)
+		// Generate business rules if any exist
+		rules := setting_children(root, "rules")
+		if len(rules) > 0 {
+			strings.write_byte(&b, '\n')
+			generate_apply_rules(&b, root)
+		}
 	}
 
 	return strings.to_string(b)
@@ -167,6 +173,64 @@ generate_default_proc :: proc(b: ^strings.Builder, obj: ^Ast_Object) {
 
 	strings.write_string(b, "\t}\n")
 	strings.write_string(b, "}\n")
+}
+
+generate_apply_rules :: proc(b: ^strings.Builder, obj: ^Ast_Object) {
+	name := setting_string(obj, "name")
+	struct_name := sanitize_name(name)
+	proc_name := fmt.tprintf("apply_rules_%s", strings.to_lower(struct_name, context.temp_allocator))
+
+	strings.write_string(b, proc_name)
+	strings.write_string(b, " :: proc(self: ^")
+	strings.write_string(b, struct_name)
+	strings.write_string(b, ") {\n")
+
+	rules := setting_children(obj, "rules")
+	for rule in rules {
+		generate_business_rule(b, rule)
+	}
+
+	strings.write_string(b, "}\n")
+}
+
+generate_business_rule :: proc(b: ^strings.Builder, rule: ^Ast_Object) {
+	condition := setting_child(rule, "condition")
+	// Skip rules with incomplete conditions
+	if condition == nil || condition.concept == .Placeholder {
+		strings.write_string(b, "\t// rule skipped: incomplete condition\n")
+		return
+	}
+	strings.write_string(b, "\tif ")
+	generate_expression(b, condition)
+	strings.write_string(b, " {\n")
+
+	effects := setting_children(rule, "effects")
+	for effect in effects {
+		generate_increment_effect(b, effect)
+	}
+
+	strings.write_string(b, "\t}\n")
+}
+
+generate_increment_effect :: proc(b: ^strings.Builder, effect: ^Ast_Object) {
+	ref := setting_reference(effect, "attribute")
+	target := resolve_reference(ref, rental_ast)
+	if target == nil {
+		strings.write_string(b, "\t\t// effect skipped: unresolved attribute\n")
+		return
+	}
+	value_expr := setting_child(effect, "value")
+	if value_expr == nil || value_expr.concept == .Placeholder {
+		strings.write_string(b, "\t\t// effect skipped: incomplete value\n")
+		return
+	}
+	attr_name := sanitize_name(setting_string(target, "name"))
+
+	strings.write_string(b, "\t\tself.")
+	strings.write_string(b, attr_name)
+	strings.write_string(b, " += ")
+	generate_expression(b, value_expr)
+	strings.write_string(b, "\n")
 }
 
 generate_expression :: proc(b: ^strings.Builder, expr: ^Ast_Object) {

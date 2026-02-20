@@ -21,22 +21,34 @@ Operator :: enum {
 	Subtract,
 	Multiply,
 	Divide,
+	Less_Than,
+	Less_Equal,
+	Equal,
+	And,
+	Or,
 }
 
 operator_symbol :: proc(op: Operator) -> string {
 	switch op {
-	case .Add:      return "+"
-	case .Subtract: return "-"
-	case .Multiply: return "*"
-	case .Divide:   return "/"
+	case .Add:        return "+"
+	case .Subtract:   return "-"
+	case .Multiply:   return "*"
+	case .Divide:     return "/"
+	case .Less_Than:  return "<"
+	case .Less_Equal: return "<="
+	case .Equal:      return "=="
+	case .And:        return "&&"
+	case .Or:         return "||"
 	}
 	return "?"
 }
 
 operator_precedence :: proc(op: Operator) -> int {
 	switch op {
-	case .Add, .Subtract:      return 1
-	case .Multiply, .Divide:   return 2
+	case .And, .Or:                return 0
+	case .Less_Than, .Less_Equal, .Equal: return 1
+	case .Add, .Subtract:          return 2
+	case .Multiply, .Divide:       return 3
 	}
 	return 0
 }
@@ -102,6 +114,11 @@ result_type_for_operator :: proc(op: Operator, left, right: DSL_Type) -> DSL_Typ
 		if l == .Percentage && r == .Amount do return Builtin_Type.Amount
 	case .Divide:
 		if l == .Amount && r == .Amount do return Builtin_Type.Percentage
+	case .Less_Than, .Less_Equal, .Equal:
+		if l == .Amount && r == .Amount do return Builtin_Type.Boolean
+		if l == .Percentage && r == .Percentage do return Builtin_Type.Boolean
+	case .And, .Or:
+		if l == .Boolean && r == .Boolean do return Builtin_Type.Boolean
 	}
 	return nil
 }
@@ -288,6 +305,66 @@ side_transform :: proc(
 	parent_info.object.settings[parent_info.setting_key] = new_bin
 }
 
+make_business_rule :: proc(allocator: mem.Allocator) -> ^Ast_Object {
+	obj := make_ast_object(.Business_Rule, allocator)
+	obj.settings["condition"] = make_placeholder(allocator)
+	obj.settings["effects"] = make([dynamic]^Ast_Object, allocator = allocator)
+	return obj
+}
+
+make_increment_effect :: proc(allocator: mem.Allocator) -> ^Ast_Object {
+	obj := make_ast_object(.Increment_Effect, allocator)
+	obj.settings["attribute"] = Ast_Reference{}
+	obj.settings["value"] = make_placeholder(allocator)
+	return obj
+}
+
+add_business_rule :: proc(record: ^Ast_Object) {
+	rule := make_business_rule(ast_allocator)
+	val, ok := &record.settings["rules"]
+	if ok {
+		children := &val.([dynamic]^Ast_Object)
+		append(children, rule)
+	} else {
+		rules := make([dynamic]^Ast_Object, allocator = ast_allocator)
+		append(&rules, rule)
+		record.settings["rules"] = rules
+	}
+}
+
+delete_business_rule :: proc(record: ^Ast_Object, rule: ^Ast_Object) {
+	val, ok := &record.settings["rules"]
+	if !ok do return
+	children := &val.([dynamic]^Ast_Object)
+	for i := 0; i < len(children); i += 1 {
+		if children[i] == rule {
+			ordered_remove(children, i)
+			return
+		}
+	}
+}
+
+add_effect :: proc(rule: ^Ast_Object) {
+	effect := make_increment_effect(ast_allocator)
+	val, ok := &rule.settings["effects"]
+	if ok {
+		children := &val.([dynamic]^Ast_Object)
+		append(children, effect)
+	}
+}
+
+delete_effect :: proc(rule: ^Ast_Object, effect: ^Ast_Object) {
+	val, ok := &rule.settings["effects"]
+	if !ok do return
+	children := &val.([dynamic]^Ast_Object)
+	for i := 0; i < len(children); i += 1 {
+		if children[i] == effect {
+			ordered_remove(children, i)
+			return
+		}
+	}
+}
+
 build_rental_ast :: proc(allocator: mem.Allocator) -> ^Ast_Object {
 	// Record Type: Rental
 	rental := make_ast_object(.Record_Type, allocator)
@@ -340,6 +417,25 @@ build_rental_ast :: proc(allocator: mem.Allocator) -> ^Ast_Object {
 	attributes := make([dynamic]^Ast_Object, allocator = allocator)
 	append(&attributes, attr0, attr1, attr2, attr3)
 	rental.settings["attributes"] = attributes
+
+	// Business Rule: When rental price before discount > 100 Then Increment discount by 5
+	rule := make_business_rule(allocator)
+
+	ref_price_cond := make_ast_object(.Attribute_Reference, allocator)
+	ref_price_cond.settings["attribute"] = Ast_Reference{ref = attr1.id}
+	condition := make_binary_expression(ref_price_cond, make_number_literal(100.0, allocator), .Less_Than, allocator)
+	rule.settings["condition"] = condition
+
+	effect := make_increment_effect(allocator)
+	effect.settings["attribute"] = Ast_Reference{ref = attr2.id}
+	effect.settings["value"] = make_number_literal(5.0, allocator)
+	effects_val, _ := &rule.settings["effects"]
+	effects_list := &effects_val.([dynamic]^Ast_Object)
+	append(effects_list, effect)
+
+	rules := make([dynamic]^Ast_Object, allocator = allocator)
+	append(&rules, rule)
+	rental.settings["rules"] = rules
 
 	return rental
 }

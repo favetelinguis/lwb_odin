@@ -60,10 +60,35 @@ project_record_type :: proc(ctx: ^mu.Context, obj: ^Ast_Object) {
 		}
 	}
 
-	// Add Attribute + Save + Generate buttons
-	mu.layout_row(ctx, {150, 150, 150}, 25)
+	// Business Rules section
+	mu.layout_row(ctx, {-1}, 10)
+	mu.label(ctx, "")
+	mu.layout_row(ctx, {-1}, 25)
+	old_section := ctx.style.colors[.TEXT]
+	ctx.style.colors[.TEXT] = {100, 100, 220, 255}
+	mu.label(ctx, "Business Rules")
+	ctx.style.colors[.TEXT] = old_section
+
+	rules_val, has_rules := &obj.settings["rules"]
+	if has_rules {
+		rules := &rules_val.([dynamic]^Ast_Object)
+		i := 0
+		for i < len(rules) {
+			rule := rules[i]
+			deleted := project_business_rule(ctx, rule, obj)
+			if !deleted {
+				i += 1
+			}
+		}
+	}
+
+	// Add Attribute + Add Rule + Save + Generate buttons
+	mu.layout_row(ctx, {150, 150, 150, 150}, 25)
 	if .SUBMIT in mu.button(ctx, "+ Add Attribute") {
 		add_attribute(obj)
+	}
+	if .SUBMIT in mu.button(ctx, "+ Add Rule") {
+		add_business_rule(obj)
 	}
 	if .SUBMIT in mu.button(ctx, "Save to File") {
 		save_ast_to_file(rental_ast, AST_FILE_PATH)
@@ -71,6 +96,148 @@ project_record_type :: proc(ctx: ^mu.Context, obj: ^Ast_Object) {
 	if .SUBMIT in mu.button(ctx, "Generate Code") {
 		save_generated_code(rental_ast)
 	}
+}
+
+// Project a business rule. Returns true if deleted.
+project_business_rule :: proc(ctx: ^mu.Context, rule: ^Ast_Object, record: ^Ast_Object) -> bool {
+	mu.push_id(ctx, rule.id)
+	defer mu.pop_id(ctx)
+
+	// "When" keyword + condition expression
+	mu.layout_row(ctx, {50, -1}, 25)
+	old_text := ctx.style.colors[.TEXT]
+	ctx.style.colors[.TEXT] = {100, 100, 220, 255}
+	mu.label(ctx, "When")
+	ctx.style.colors[.TEXT] = old_text
+
+	condition := setting_child(rule, "condition")
+	if condition != nil {
+		project_expression(ctx, condition, Parent_Info{rule, "condition"}, Parent_Info{})
+	}
+
+	// "Then" keyword + effects + delete button
+	mu.layout_row(ctx, {50, -1}, 25)
+	old_text2 := ctx.style.colors[.TEXT]
+	ctx.style.colors[.TEXT] = {100, 100, 220, 255}
+	mu.label(ctx, "Then")
+	ctx.style.colors[.TEXT] = old_text2
+
+	effects_val, has_effects := &rule.settings["effects"]
+	if has_effects {
+		effects := &effects_val.([dynamic]^Ast_Object)
+		i := 0
+		for i < len(effects) {
+			effect := effects[i]
+			deleted := project_increment_effect(ctx, effect, rule, record)
+			if !deleted {
+				i += 1
+			}
+		}
+	}
+
+	// Add effect + delete rule buttons
+	mu.layout_row(ctx, {100, 25}, 25)
+	if .SUBMIT in mu.button(ctx, "+ effect") {
+		add_effect(rule)
+	}
+	if .SUBMIT in mu.button(ctx, "X") {
+		delete_business_rule(record, rule)
+		return true
+	}
+
+	// Inline validation errors
+	old_err := ctx.style.colors[.TEXT]
+	ctx.style.colors[.TEXT] = {220, 60, 60, 255}
+	for issue in get_issues_for(rule, "condition") {
+		mu.layout_row(ctx, {-1}, 18)
+		mu.label(ctx, issue.message)
+	}
+	ctx.style.colors[.TEXT] = old_err
+
+	// Separator
+	mu.layout_row(ctx, {-1}, 5)
+	mu.label(ctx, "")
+
+	return false
+}
+
+// Project an increment effect. Returns true if deleted.
+project_increment_effect :: proc(ctx: ^mu.Context, effect: ^Ast_Object, rule: ^Ast_Object, record: ^Ast_Object) -> bool {
+	mu.push_id(ctx, effect.id)
+	defer mu.pop_id(ctx)
+
+	mu.layout_row(ctx, {80, 150, 30, 200, 25}, 25)
+
+	// "Increment" keyword
+	old_text := ctx.style.colors[.TEXT]
+	ctx.style.colors[.TEXT] = {100, 100, 220, 255}
+	mu.label(ctx, "Increment")
+	ctx.style.colors[.TEXT] = old_text
+
+	// Attribute reference dropdown
+	ref := setting_reference(effect, "attribute")
+	popup_name := fmt.tprintf("eff_ref_%s", effect.id)
+
+	label: string
+	if len(ref.ref) == 0 {
+		label = "(select attr)"
+	} else {
+		target := resolve_reference(ref, rental_ast)
+		if target != nil {
+			name := setting_string(target, "name")
+			label = name if len(name) > 0 else "(unnamed)"
+		} else {
+			label = fmt.tprintf("(dangling: %s)", ref.ref)
+		}
+	}
+	if .SUBMIT in mu.button(ctx, label, opt = {.ALIGN_CENTER}) {
+		mu.open_popup(ctx, popup_name)
+	}
+	if mu.popup(ctx, popup_name) {
+		mu.layout_row(ctx, {180}, 25)
+		attrs := collect_attributes(record)
+		for attr in attrs {
+			name := setting_string(attr, "name")
+			display := name if len(name) > 0 else "(unnamed)"
+			if .SUBMIT in mu.button(ctx, display, opt = {.ALIGN_CENTER}) {
+				effect.settings["attribute"] = Ast_Reference{ref = attr.id}
+				mu.get_container(ctx, popup_name).open = false
+			}
+		}
+	}
+
+	// "by" keyword
+	old_text2 := ctx.style.colors[.TEXT]
+	ctx.style.colors[.TEXT] = {100, 100, 220, 255}
+	mu.label(ctx, "by")
+	ctx.style.colors[.TEXT] = old_text2
+
+	// Value expression
+	value_expr := setting_child(effect, "value")
+	if value_expr != nil {
+		project_expression(ctx, value_expr, Parent_Info{effect, "value"}, Parent_Info{})
+	}
+
+	// Delete effect button
+	if .SUBMIT in mu.button(ctx, "x") {
+		delete_effect(rule, effect)
+		return true
+	}
+
+	// Inline validation errors
+	old_err := ctx.style.colors[.TEXT]
+	ctx.style.colors[.TEXT] = {220, 60, 60, 255}
+	for issue in get_issues_for(effect, "attribute") {
+		mu.layout_row(ctx, {-1}, 18)
+		mu.label(ctx, issue.message)
+	}
+	for issue in get_issues_for(effect, "value") {
+		mu.layout_row(ctx, {-1}, 18)
+		mu.label(ctx, issue.message)
+	}
+	ctx.style.colors[.TEXT] = old_err
+
+	return false
 }
 
 // Project a single attribute as a table row. Returns true if the attribute was deleted.

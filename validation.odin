@@ -27,6 +27,11 @@ collect_issues_recursive :: proc(obj: ^Ast_Object, root: ^Ast_Object, issues: ^[
 		for attr in attrs {
 			collect_issues_recursive(attr, root, issues)
 		}
+		// Recurse into business rules
+		rules := setting_children(obj, "rules")
+		for rule in rules {
+			collect_issues_recursive(rule, root, issues)
+		}
 	case .Data_Attribute:
 		check_attribute(obj, root, issues)
 		// Recurse into initial value child
@@ -42,8 +47,23 @@ collect_issues_recursive :: proc(obj: ^Ast_Object, root: ^Ast_Object, issues: ^[
 		right := setting_child(obj, "right")
 		if left != nil do collect_issues_recursive(left, root, issues)
 		if right != nil do collect_issues_recursive(right, root, issues)
-	case .Number, .Placeholder, .Business_Rule, .Increment_Effect:
-		// No validation rules for these yet
+	case .Business_Rule:
+		check_business_rule(obj, root, issues)
+		// Recurse into condition
+		condition := setting_child(obj, "condition")
+		if condition != nil do collect_issues_recursive(condition, root, issues)
+		// Recurse into effects
+		effects := setting_children(obj, "effects")
+		for effect in effects {
+			collect_issues_recursive(effect, root, issues)
+		}
+	case .Increment_Effect:
+		check_increment_effect(obj, root, issues)
+		// Recurse into value expression
+		value_expr := setting_child(obj, "value")
+		if value_expr != nil do collect_issues_recursive(value_expr, root, issues)
+	case .Number, .Placeholder:
+		// No validation rules for these
 	}
 }
 
@@ -154,6 +174,60 @@ check_binary_expression :: proc(obj: ^Ast_Object, root: ^Ast_Object, issues: ^[d
 			object  = obj,
 			setting = "operator",
 		})
+	}
+}
+
+// Check business rule: condition must be Boolean type
+check_business_rule :: proc(obj: ^Ast_Object, root: ^Ast_Object, issues: ^[dynamic]Issue) {
+	condition := setting_child(obj, "condition")
+	if condition != nil && condition.concept != .Placeholder {
+		cond_type := type_of(condition, root)
+		if cond_type != nil && !are_types_equal(cond_type, Builtin_Type.Boolean) {
+			append(issues, Issue{
+				message = fmt.tprintf("Condition must be Boolean, got %s", dsl_type_name(cond_type)),
+				object  = obj,
+				setting = "condition",
+			})
+		}
+	}
+}
+
+// Check increment effect: attribute must be selected, value type must match
+check_increment_effect :: proc(obj: ^Ast_Object, root: ^Ast_Object, issues: ^[dynamic]Issue) {
+	ref := setting_reference(obj, "attribute")
+	if len(ref.ref) == 0 {
+		append(issues, Issue{
+			message = "No attribute selected for effect",
+			object  = obj,
+			setting = "attribute",
+		})
+	} else {
+		target := resolve_reference(ref, root)
+		if target == nil {
+			append(issues, Issue{
+				message = fmt.tprintf("Dangling reference: target \"%s\" not found", ref.ref),
+				object  = obj,
+				setting = "attribute",
+			})
+		} else {
+			// Check value type matches target attribute type
+			value_expr := setting_child(obj, "value")
+			if value_expr != nil && value_expr.concept != .Placeholder {
+				val_type := type_of(value_expr, root)
+				attr_type := attribute_type_to_dsl_type(setting_string(target, "type"))
+				if val_type != nil && attr_type != nil && !are_types_equal(val_type, attr_type) {
+					append(issues, Issue{
+						message = fmt.tprintf(
+							"Type mismatch: effect value is %s but attribute is %s",
+							dsl_type_name(val_type),
+							dsl_type_name(attr_type),
+						),
+						object  = obj,
+						setting = "value",
+					})
+				}
+			}
+		}
 	}
 }
 
