@@ -12,6 +12,9 @@ import mu "vendor:microui"
 mu_ctx: mu.Context
 rental_ast: ^Ast_Object
 ast_allocator: mem.Allocator
+app_font: rl.Font
+FONT_SIZE :: 18
+FONT_SPACING :: 1
 
 main :: proc() {
 	// Arena allocator for AST lifetime
@@ -41,6 +44,9 @@ main :: proc() {
 	defer rl.CloseWindow()
 	rl.SetTargetFPS(60)
 
+	app_font = rl.LoadFontEx("assets/JetBrainsMono-Regular.ttf", FONT_SIZE, nil, 0)
+	defer rl.UnloadFont(app_font)
+
 	mu.init(&mu_ctx)
 	mu_ctx.text_width = mu_text_width
 	mu_ctx.text_height = mu_text_height
@@ -59,7 +65,7 @@ main :: proc() {
 
 		rl.BeginDrawing()
 		rl.ClearBackground(rl.RAYWHITE)
-		rl.DrawText("LWB Odin Demo", 10, 10, 20, rl.DARKGRAY)
+		rl.DrawTextEx(app_font, "LWB Odin Demo", {10, 10}, 20, FONT_SPACING, rl.DARKGRAY)
 		render_mu(&mu_ctx)
 		rl.EndScissorMode()
 		rl.EndDrawing()
@@ -147,9 +153,11 @@ render_mu :: proc(ctx: ^mu.Context) {
 				transmute(rl.Color) c.color,
 			)
 		case ^mu.Command_Text:
-			rl.DrawText(
+			rl.DrawTextEx(
+				app_font,
 				strings_to_cstring(c.str),
-				c.pos[0], c.pos[1], 18,
+				{f32(c.pos[0]), f32(c.pos[1])},
+				FONT_SIZE, FONT_SPACING,
 				transmute(rl.Color) c.color,
 			)
 		case ^mu.Command_Icon:
@@ -167,11 +175,12 @@ render_mu :: proc(ctx: ^mu.Context) {
 }
 
 mu_text_width :: proc(font: mu.Font, str: string) -> i32 {
-	return rl.MeasureText(fmt.ctprintf("%s", str), 18)
+	size := rl.MeasureTextEx(app_font, fmt.ctprintf("%s", str), FONT_SIZE, FONT_SPACING)
+	return i32(size.x)
 }
 
 mu_text_height :: proc(font: mu.Font) -> i32 {
-	return 18
+	return FONT_SIZE
 }
 
 // Helper to convert an Odin string to a cstring for raylib.
