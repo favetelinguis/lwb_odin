@@ -88,15 +88,26 @@ project_attribute :: proc(ctx: ^mu.Context, obj: ^Ast_Object, parent: ^Ast_Objec
 	}
 	if mu.popup(ctx, kind_popup) {
 		mu.layout_row(ctx, {120}, 25)
-		for k in ([2]string{"initial", "computed"}) {
+		for k in ([3]string{"initial", "computed", "reference"}) {
 			if .SUBMIT in mu.button(ctx, k, opt = {.ALIGN_CENTER}) {
+				old_kind := setting_string(obj, "value_kind")
 				obj.settings["value_kind"] = k
+				// When switching kinds, replace the initial value object
+				if k == "reference" && old_kind != "reference" {
+					ref_obj := make_ast_object(.Attribute_Reference, ast_allocator)
+					ref_obj.settings["attribute"] = Ast_Reference{}
+					obj.settings["initial value"] = ref_obj
+				} else if k != "reference" && old_kind == "reference" {
+					num_obj := make_ast_object(.Number, ast_allocator)
+					num_obj.settings["value"] = f64(0.0)
+					obj.settings["initial value"] = num_obj
+				}
 				mu.get_container(ctx, kind_popup).open = false
 			}
 		}
 	}
 
-	// Initial value / computed placeholder column
+	// Initial value / computed placeholder / reference column
 	if value_kind == "computed" {
 		mu.label(ctx, "\u27E8expression\u27E9")
 	} else {
@@ -105,7 +116,7 @@ project_attribute :: proc(ctx: ^mu.Context, obj: ^Ast_Object, parent: ^Ast_Objec
 		if initial == nil {
 			mu.label(ctx, "(none)")
 		} else {
-			project_editable_initial_value(ctx, initial, attr_type)
+			project_editable_initial_value(ctx, initial, attr_type, parent)
 		}
 	}
 
@@ -140,7 +151,7 @@ project_type_dropdown :: proc(ctx: ^mu.Context, obj: ^Ast_Object) {
 }
 
 // Editable initial value projection — dispatches on concept and type
-project_editable_initial_value :: proc(ctx: ^mu.Context, obj: ^Ast_Object, attr_type: string) {
+project_editable_initial_value :: proc(ctx: ^mu.Context, obj: ^Ast_Object, attr_type: string, parent: ^Ast_Object) {
 	switch obj.concept {
 	case .Number:
 		switch attr_type {
@@ -154,11 +165,67 @@ project_editable_initial_value :: proc(ctx: ^mu.Context, obj: ^Ast_Object, attr_
 			mu.label(ctx, fmt.tprintf("%.4g", setting_f64(obj, "value")))
 		}
 	case .Attribute_Reference:
-		ref := setting_reference(obj, "attribute")
-		mu.label(ctx, fmt.tprintf("ref -> %s", ref.ref))
+		project_reference_dropdown(ctx, obj, parent, attr_type)
 	case .Record_Type, .Data_Attribute,
 	     .Binary_Expression, .Placeholder, .Business_Rule, .Increment_Effect:
 		mu.label(ctx, fmt.tprintf("<%v>", obj.concept))
+	}
+}
+
+// Reference dropdown — select a sibling attribute as reference target
+project_reference_dropdown :: proc(ctx: ^mu.Context, ref_obj: ^Ast_Object, parent: ^Ast_Object, attr_type: string) {
+	mu.push_id(ctx, ref_obj.id)
+	defer mu.pop_id(ctx)
+
+	ref := setting_reference(ref_obj, "attribute")
+	popup_name := fmt.tprintf("ref_%s", ref_obj.id)
+
+	// Determine button label
+	label: string
+	if len(ref.ref) == 0 {
+		label = "(select attribute)"
+	} else {
+		target := resolve_reference(ref, rental_ast)
+		if target != nil {
+			name := setting_string(target, "name")
+			label = name if len(name) > 0 else "(unnamed)"
+		} else {
+			label = fmt.tprintf("(dangling: %s)", ref.ref)
+		}
+	}
+
+	// Draw button — use warning color for dangling refs
+	is_dangling := len(ref.ref) > 0 && resolve_reference(ref, rental_ast) == nil
+	if is_dangling {
+		old_text := ctx.style.colors[.TEXT]
+		ctx.style.colors[.TEXT] = {220, 80, 80, 255}
+		if .SUBMIT in mu.button(ctx, label, opt = {.ALIGN_CENTER}) {
+			mu.open_popup(ctx, popup_name)
+		}
+		ctx.style.colors[.TEXT] = old_text
+	} else {
+		if .SUBMIT in mu.button(ctx, label, opt = {.ALIGN_CENTER}) {
+			mu.open_popup(ctx, popup_name)
+		}
+	}
+
+	// Popup with sibling attributes (excluding the attribute that owns this ref)
+	if mu.popup(ctx, popup_name) {
+		mu.layout_row(ctx, {180}, 25)
+		attrs := collect_attributes(parent)
+		for attr in attrs {
+			// Skip self and attributes with a different type
+			attr_initial := setting_child(attr, "initial value")
+			if attr_initial == ref_obj do continue
+			if setting_string(attr, "type") != attr_type do continue
+
+			name := setting_string(attr, "name")
+			display := name if len(name) > 0 else "(unnamed)"
+			if .SUBMIT in mu.button(ctx, display, opt = {.ALIGN_CENTER}) {
+				ref_obj.settings["attribute"] = Ast_Reference{ref = attr.id}
+				mu.get_container(ctx, popup_name).open = false
+			}
+		}
 	}
 }
 

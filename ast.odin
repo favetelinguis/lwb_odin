@@ -164,6 +164,7 @@ build_rental_ast :: proc(allocator: mem.Allocator) -> ^Ast_Object {
 	attr_ref := make_ast_object(.Attribute_Reference, allocator)
 	attr_ref.settings["attribute"] = Ast_Reference{ref = attr1.id}
 	attr3.settings["initial value"] = attr_ref
+	attr3.settings["value_kind"] = "reference"
 
 	// Build children list
 	attributes := make([dynamic]^Ast_Object, allocator = allocator)
@@ -203,6 +204,30 @@ delete_attribute :: proc(record: ^Ast_Object, attr: ^Ast_Object) {
 			return
 		}
 	}
+}
+
+resolve_reference :: proc(ref: Ast_Reference, root: ^Ast_Object) -> ^Ast_Object {
+	if len(ref.ref) == 0 do return nil
+	if root == nil do return nil
+	if root.id == ref.ref do return root
+	for _, val in root.settings {
+		switch v in val {
+		case ^Ast_Object:
+			if found := resolve_reference(ref, v); found != nil do return found
+		case [dynamic]^Ast_Object:
+			for child in v {
+				if found := resolve_reference(ref, child); found != nil do return found
+			}
+		case string, bool, int, f64, Ast_Reference:
+		// skip non-object settings
+		}
+	}
+	return nil
+}
+
+collect_attributes :: proc(record: ^Ast_Object) -> []^Ast_Object {
+	children := setting_children(record, "attributes")
+	return children[:]
 }
 
 // --- private helpers ---
