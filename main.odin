@@ -10,13 +10,14 @@ import mu "vendor:microui"
 // Global state
 mu_ctx: mu.Context
 rental_ast: ^Ast_Object
+ast_allocator: mem.Allocator
 
 main :: proc() {
 	// Arena allocator for AST lifetime
 	ast_arena: mem.Arena
 	ast_buf: [1024 * 64]u8
 	mem.arena_init(&ast_arena, ast_buf[:])
-	ast_allocator := mem.arena_allocator(&ast_arena)
+	ast_allocator = mem.arena_allocator(&ast_arena)
 
 	// Build and print the initial AST
 	rental_ast = build_rental_ast(ast_allocator)
@@ -31,6 +32,7 @@ main :: proc() {
 	mu.init(&mu_ctx)
 	mu_ctx.text_width = mu_text_width
 	mu_ctx.text_height = mu_text_height
+	init_editor_state()
 
 	for !rl.WindowShouldClose() {
 		handle_input(&mu_ctx)
