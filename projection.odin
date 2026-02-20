@@ -76,8 +76,15 @@ project_attribute :: proc(ctx: ^mu.Context, obj: ^Ast_Object, parent: ^Ast_Objec
 
 	mu.layout_row(ctx, {180, 100, 90, 200, 25}, 25)
 
-	// Editable name
+	// Editable name — red background if there's an issue
+	name_has_issue := has_issue(obj, "name")
+	if name_has_issue {
+		ctx.style.colors[.BASE] = {80, 20, 20, 255}
+	}
 	ast_textbox(ctx, obj, "name")
+	if name_has_issue {
+		ctx.style.colors[.BASE] = mu.default_style.colors[.BASE]
+	}
 
 	// Type dropdown
 	project_type_dropdown(ctx, obj)
@@ -127,6 +134,30 @@ project_attribute :: proc(ctx: ^mu.Context, obj: ^Ast_Object, parent: ^Ast_Objec
 	if .SUBMIT in mu.button(ctx, "X") {
 		delete_attribute(parent, obj)
 		return true
+	}
+
+	// Inline error labels
+	old_err_text := ctx.style.colors[.TEXT]
+	ctx.style.colors[.TEXT] = {220, 60, 60, 255}
+	for issue in get_issues_for(obj, "name") {
+		mu.layout_row(ctx, {-1}, 18)
+		mu.label(ctx, issue.message)
+	}
+	for issue in get_issues_for(obj, "initial value") {
+		mu.layout_row(ctx, {-1}, 18)
+		mu.label(ctx, issue.message)
+	}
+	ctx.style.colors[.TEXT] = old_err_text
+
+	// Show errors from child reference object if present
+	initial := setting_child(obj, "initial value")
+	if initial != nil && initial.concept == .Attribute_Reference {
+		ctx.style.colors[.TEXT] = {220, 60, 60, 255}
+		for issue in get_issues_for(initial, "attribute") {
+			mu.layout_row(ctx, {-1}, 18)
+			mu.label(ctx, issue.message)
+		}
+		ctx.style.colors[.TEXT] = old_err_text
 	}
 
 	return false

@@ -1,0 +1,135 @@
+package main
+
+import "core:fmt"
+
+Issue :: struct {
+	message: string,
+	object:  ^Ast_Object,
+	setting: string,
+}
+
+current_issues: [dynamic]Issue
+
+collect_all_issues :: proc(root: ^Ast_Object) -> [dynamic]Issue {
+	issues := make([dynamic]Issue, context.temp_allocator)
+	collect_issues_recursive(root, root, &issues)
+	return issues
+}
+
+collect_issues_recursive :: proc(obj: ^Ast_Object, root: ^Ast_Object, issues: ^[dynamic]Issue) {
+	if obj == nil do return
+
+	switch obj.concept {
+	case .Record_Type:
+		check_record_type(obj, root, issues)
+		// Recurse into attributes
+		attrs := setting_children(obj, "attributes")
+		for attr in attrs {
+			collect_issues_recursive(attr, root, issues)
+		}
+	case .Data_Attribute:
+		check_attribute(obj, root, issues)
+		// Recurse into initial value child
+		initial := setting_child(obj, "initial value")
+		if initial != nil {
+			collect_issues_recursive(initial, root, issues)
+		}
+	case .Attribute_Reference:
+		check_reference(obj, root, issues)
+	case .Number, .Binary_Expression, .Placeholder, .Business_Rule, .Increment_Effect:
+		// No validation rules for these yet
+	}
+}
+
+// Check for duplicate attribute names within a record type
+check_record_type :: proc(obj: ^Ast_Object, root: ^Ast_Object, issues: ^[dynamic]Issue) {
+	attrs := setting_children(obj, "attributes")
+	for j := 0; j < len(attrs); j += 1 {
+		name_j := setting_string(attrs[j], "name")
+		if len(name_j) == 0 do continue
+		for i := 0; i < j; i += 1 {
+			name_i := setting_string(attrs[i], "name")
+			if name_i == name_j {
+				append(issues, Issue{
+					message = fmt.tprintf("Duplicate attribute name: \"%s\"", name_j),
+					object  = attrs[j],
+					setting = "name",
+				})
+				break
+			}
+		}
+	}
+}
+
+// Check attribute: empty name, type mismatch on initial value
+check_attribute :: proc(obj: ^Ast_Object, root: ^Ast_Object, issues: ^[dynamic]Issue) {
+	// Empty name check
+	name := setting_string(obj, "name")
+	if len(name) == 0 {
+		append(issues, Issue{
+			message = "Attribute name must not be empty",
+			object  = obj,
+			setting = "name",
+		})
+	}
+
+	// Type mismatch: Number initial value on boolean or date range attribute
+	attr_type := setting_string(obj, "type")
+	value_kind := setting_string(obj, "value_kind")
+	if len(value_kind) == 0 do value_kind = "initial"
+
+	if value_kind == "initial" {
+		initial := setting_child(obj, "initial value")
+		if initial != nil && initial.concept == .Number {
+			if attr_type == "boolean" || attr_type == "date range" {
+				append(issues, Issue{
+					message = fmt.tprintf("Type mismatch: numeric value on %s attribute", attr_type),
+					object  = obj,
+					setting = "initial value",
+				})
+			}
+		}
+	}
+}
+
+// Check reference: unselected or dangling
+check_reference :: proc(obj: ^Ast_Object, root: ^Ast_Object, issues: ^[dynamic]Issue) {
+	ref := setting_reference(obj, "attribute")
+	if len(ref.ref) == 0 {
+		append(issues, Issue{
+			message = "No attribute selected for reference",
+			object  = obj,
+			setting = "attribute",
+		})
+	} else {
+		target := resolve_reference(ref, root)
+		if target == nil {
+			append(issues, Issue{
+				message = fmt.tprintf("Dangling reference: target \"%s\" not found", ref.ref),
+				object  = obj,
+				setting = "attribute",
+			})
+		}
+	}
+}
+
+// Check if there is any issue for a given object and setting
+has_issue :: proc(obj: ^Ast_Object, setting: string) -> bool {
+	for issue in current_issues {
+		if issue.object == obj && issue.setting == setting {
+			return true
+		}
+	}
+	return false
+}
+
+// Get all issues for a given object and setting
+get_issues_for :: proc(obj: ^Ast_Object, setting: string) -> []Issue {
+	result := make([dynamic]Issue, context.temp_allocator)
+	for issue in current_issues {
+		if issue.object == obj && issue.setting == setting {
+			append(&result, issue)
+		}
+	}
+	return result[:]
+}

@@ -49,6 +49,8 @@ main :: proc() {
 	for !rl.WindowShouldClose() {
 		handle_input(&mu_ctx)
 
+		current_issues = collect_all_issues(rental_ast)
+
 		mu.begin(&mu_ctx)
 		if mu.window(&mu_ctx, "AST Projection", {10, 40, 1080, 550}) {
 			project_ast(&mu_ctx, rental_ast)
