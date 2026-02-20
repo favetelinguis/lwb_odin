@@ -1,0 +1,183 @@
+package main
+
+import "core:fmt"
+import "core:mem"
+
+Concept :: enum {
+	Record_Type,
+	Data_Attribute,
+	Number,
+	Attribute_Reference,
+	// Future milestones:
+	Binary_Expression,
+	Placeholder,
+	Business_Rule,
+	Increment_Effect,
+}
+
+Ast_Reference :: struct {
+	ref: string, // target object ID
+}
+
+Setting_Value :: union {
+	string,
+	bool,
+	int,
+	f64,
+	^Ast_Object,
+	[dynamic]^Ast_Object,
+	Ast_Reference,
+}
+
+Ast_Object :: struct {
+	id:       string,
+	concept:  Concept,
+	settings: map[string]Setting_Value,
+}
+
+next_id: int
+
+make_ast_object :: proc(concept: Concept, allocator: mem.Allocator) -> ^Ast_Object {
+	next_id += 1
+	obj := new(Ast_Object, allocator)
+	obj.id = fmt.aprintf("%d", next_id, allocator = allocator)
+	obj.concept = concept
+	obj.settings = make(map[string]Setting_Value, allocator = allocator)
+	return obj
+}
+
+setting_string :: proc(obj: ^Ast_Object, key: string) -> string {
+	val, ok := obj.settings[key]
+	if !ok do return ""
+	s, is_str := val.(string)
+	if !is_str do return ""
+	return s
+}
+
+setting_f64 :: proc(obj: ^Ast_Object, key: string) -> f64 {
+	val, ok := obj.settings[key]
+	if !ok do return 0
+	v, is_f64 := val.(f64)
+	if !is_f64 do return 0
+	return v
+}
+
+setting_int :: proc(obj: ^Ast_Object, key: string) -> int {
+	val, ok := obj.settings[key]
+	if !ok do return 0
+	v, is_int := val.(int)
+	if !is_int do return 0
+	return v
+}
+
+setting_child :: proc(obj: ^Ast_Object, key: string) -> ^Ast_Object {
+	val, ok := obj.settings[key]
+	if !ok do return nil
+	child, is_child := val.(^Ast_Object)
+	if !is_child do return nil
+	return child
+}
+
+setting_children :: proc(obj: ^Ast_Object, key: string) -> [dynamic]^Ast_Object {
+	val, ok := obj.settings[key]
+	if !ok do return {}
+	children, is_children := val.([dynamic]^Ast_Object)
+	if !is_children do return {}
+	return children
+}
+
+setting_reference :: proc(obj: ^Ast_Object, key: string) -> Ast_Reference {
+	val, ok := obj.settings[key]
+	if !ok do return {}
+	ref, is_ref := val.(Ast_Reference)
+	if !is_ref do return {}
+	return ref
+}
+
+print_ast :: proc(obj: ^Ast_Object, indent: int = 0) {
+	if obj == nil {
+		print_indent(indent)
+		fmt.println("<nil>")
+		return
+	}
+
+	print_indent(indent)
+	fmt.printf("%v (id=%s)\n", obj.concept, obj.id)
+
+	for key, val in obj.settings {
+		print_indent(indent + 1)
+		switch v in val {
+		case string:
+			fmt.printf("%s: \"%s\"\n", key, v)
+		case bool:
+			fmt.printf("%s: %v\n", key, v)
+		case int:
+			fmt.printf("%s: %d\n", key, v)
+		case f64:
+			fmt.printf("%s: %f\n", key, v)
+		case ^Ast_Object:
+			fmt.printf("%s:\n", key)
+			print_ast(v, indent + 2)
+		case [dynamic]^Ast_Object:
+			fmt.printf("%s: [%d children]\n", key, len(v))
+			for child, i in v {
+				print_indent(indent + 2)
+				fmt.printf("[%d]\n", i)
+				print_ast(child, indent + 3)
+			}
+		case Ast_Reference:
+			fmt.printf("%s: ref -> \"%s\"\n", key, v.ref)
+		}
+	}
+}
+
+build_rental_ast :: proc(allocator: mem.Allocator) -> ^Ast_Object {
+	// Record Type: Rental
+	rental := make_ast_object(.Record_Type, allocator)
+	rental.settings["name"] = "Rental"
+
+	// Attribute 0: rental period (date range)
+	attr0 := make_ast_object(.Data_Attribute, allocator)
+	attr0.settings["name"] = "rental period"
+	attr0.settings["type"] = "date range"
+
+	// Attribute 1: rental price before discount (amount), initial value = 0.0
+	attr1 := make_ast_object(.Data_Attribute, allocator)
+	attr1.settings["name"] = "rental price before discount"
+	attr1.settings["type"] = "amount"
+	initial_price := make_ast_object(.Number, allocator)
+	initial_price.settings["value"] = f64(0.0)
+	attr1.settings["initial value"] = initial_price
+
+	// Attribute 2: discount (percentage), initial value = 0
+	attr2 := make_ast_object(.Data_Attribute, allocator)
+	attr2.settings["name"] = "discount"
+	attr2.settings["type"] = "percentage"
+	initial_discount := make_ast_object(.Number, allocator)
+	initial_discount.settings["value"] = int(0)
+	attr2.settings["initial value"] = initial_discount
+
+	// Attribute 3: rental price after discount (amount), initial value = ref to attr1
+	attr3 := make_ast_object(.Data_Attribute, allocator)
+	attr3.settings["name"] = "rental price after discount"
+	attr3.settings["type"] = "amount"
+	attr_ref := make_ast_object(.Attribute_Reference, allocator)
+	attr_ref.settings["attribute"] = Ast_Reference{ref = attr1.id}
+	attr3.settings["initial value"] = attr_ref
+
+	// Build children list
+	attributes := make([dynamic]^Ast_Object, allocator = allocator)
+	append(&attributes, attr0, attr1, attr2, attr3)
+	rental.settings["attributes"] = attributes
+
+	return rental
+}
+
+// --- private helpers ---
+
+@(private = "file")
+print_indent :: proc(level: int) {
+	for _ in 0 ..< level {
+		fmt.print("  ")
+	}
+}

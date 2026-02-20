@@ -1,6 +1,7 @@
 package main
 
 import "core:fmt"
+import "core:mem"
 import "core:unicode/utf8"
 
 import rl "vendor:raylib"
@@ -11,8 +12,21 @@ mu_ctx: mu.Context
 input_buf: [256]u8
 input_len: int
 output_text: string
+rental_ast: ^Ast_Object
 
 main :: proc() {
+	// Arena allocator for AST lifetime
+	ast_arena: mem.Arena
+	ast_buf: [1024 * 64]u8
+	mem.arena_init(&ast_arena, ast_buf[:])
+	ast_allocator := mem.arena_allocator(&ast_arena)
+
+	// Build and print the initial AST
+	rental_ast = build_rental_ast(ast_allocator)
+	fmt.println("=== Rental AST ===")
+	print_ast(rental_ast)
+	fmt.println("=== End AST ===")
+
 	rl.InitWindow(800, 480, "LWB Odin")
 	defer rl.CloseWindow()
 	rl.SetTargetFPS(60)
