@@ -35,27 +35,43 @@ project_record_type :: proc(ctx: ^mu.Context, obj: ^Ast_Object) {
 	ast_textbox(ctx, obj, "name")
 
 	// Table header
-	mu.layout_row(ctx, {200, 120, -1}, 25)
+	mu.layout_row(ctx, {180, 100, 90, 200, 25}, 25)
 	old_text2 := ctx.style.colors[.TEXT]
 	ctx.style.colors[.TEXT] = {150, 150, 150, 255}
 	mu.label(ctx, "Name")
 	mu.label(ctx, "Type")
+	mu.label(ctx, "Value Kind")
 	mu.label(ctx, "Initial Value")
+	mu.label(ctx, "")
 	ctx.style.colors[.TEXT] = old_text2
 
-	// Attribute rows
-	attrs := setting_children(obj, "attributes")
-	for attr in attrs {
-		project_attribute(ctx, attr)
+	// Attribute rows — iterate by index since deletion may modify the array
+	attrs_val, has_attrs := &obj.settings["attributes"]
+	if has_attrs {
+		attrs := &attrs_val.([dynamic]^Ast_Object)
+		i := 0
+		for i < len(attrs) {
+			attr := attrs[i]
+			deleted := project_attribute(ctx, attr, obj)
+			if !deleted {
+				i += 1
+			}
+		}
+	}
+
+	// Add Attribute button
+	mu.layout_row(ctx, {150}, 25)
+	if .SUBMIT in mu.button(ctx, "+ Add Attribute") {
+		add_attribute(obj)
 	}
 }
 
-// Project a single attribute as a table row
-project_attribute :: proc(ctx: ^mu.Context, obj: ^Ast_Object) {
+// Project a single attribute as a table row. Returns true if the attribute was deleted.
+project_attribute :: proc(ctx: ^mu.Context, obj: ^Ast_Object, parent: ^Ast_Object) -> bool {
 	mu.push_id(ctx, obj.id)
 	defer mu.pop_id(ctx)
 
-	mu.layout_row(ctx, {200, 120, -1}, 25)
+	mu.layout_row(ctx, {180, 100, 90, 200, 25}, 25)
 
 	// Editable name
 	ast_textbox(ctx, obj, "name")
@@ -63,14 +79,43 @@ project_attribute :: proc(ctx: ^mu.Context, obj: ^Ast_Object) {
 	// Type dropdown
 	project_type_dropdown(ctx, obj)
 
-	// Initial value column
-	attr_type := setting_string(obj, "type")
-	initial := setting_child(obj, "initial value")
-	if initial == nil {
-		mu.label(ctx, "(none)")
-	} else {
-		project_editable_initial_value(ctx, initial, attr_type)
+	// Value kind toggle
+	value_kind := setting_string(obj, "value_kind")
+	if len(value_kind) == 0 do value_kind = "initial"
+	kind_popup := fmt.tprintf("kind_%s", obj.id)
+	if .SUBMIT in mu.button(ctx, value_kind, opt = {.ALIGN_CENTER}) {
+		mu.open_popup(ctx, kind_popup)
 	}
+	if mu.popup(ctx, kind_popup) {
+		mu.layout_row(ctx, {120}, 25)
+		for k in ([2]string{"initial", "computed"}) {
+			if .SUBMIT in mu.button(ctx, k, opt = {.ALIGN_CENTER}) {
+				obj.settings["value_kind"] = k
+				mu.get_container(ctx, kind_popup).open = false
+			}
+		}
+	}
+
+	// Initial value / computed placeholder column
+	if value_kind == "computed" {
+		mu.label(ctx, "\u27E8expression\u27E9")
+	} else {
+		attr_type := setting_string(obj, "type")
+		initial := setting_child(obj, "initial value")
+		if initial == nil {
+			mu.label(ctx, "(none)")
+		} else {
+			project_editable_initial_value(ctx, initial, attr_type)
+		}
+	}
+
+	// Delete button
+	if .SUBMIT in mu.button(ctx, "X") {
+		delete_attribute(parent, obj)
+		return true
+	}
+
+	return false
 }
 
 // Type selection dropdown

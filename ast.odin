@@ -173,6 +173,38 @@ build_rental_ast :: proc(allocator: mem.Allocator) -> ^Ast_Object {
 	return rental
 }
 
+add_attribute :: proc(record: ^Ast_Object) -> ^Ast_Object {
+	attr := make_ast_object(.Data_Attribute, ast_allocator)
+	attr.settings["name"] = ""
+	attr.settings["type"] = "amount"
+	attr.settings["value_kind"] = "initial"
+
+	// Default initial value: Number with value 0.0
+	initial := make_ast_object(.Number, ast_allocator)
+	initial.settings["value"] = f64(0.0)
+	attr.settings["initial value"] = initial
+
+	// Append to record's attributes array
+	val, ok := &record.settings["attributes"]
+	if ok {
+		children := &val.([dynamic]^Ast_Object)
+		append(children, attr)
+	}
+	return attr
+}
+
+delete_attribute :: proc(record: ^Ast_Object, attr: ^Ast_Object) {
+	val, ok := &record.settings["attributes"]
+	if !ok do return
+	children := &val.([dynamic]^Ast_Object)
+	for i := 0; i < len(children); i += 1 {
+		if children[i] == attr {
+			ordered_remove(children, i)
+			return
+		}
+	}
+}
+
 // --- private helpers ---
 
 @(private = "file")

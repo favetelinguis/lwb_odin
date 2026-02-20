@@ -25,7 +25,7 @@ main :: proc() {
 	print_ast(rental_ast)
 	fmt.println("=== End AST ===")
 
-	rl.InitWindow(800, 480, "LWB Odin")
+	rl.InitWindow(1100, 600, "LWB Odin")
 	defer rl.CloseWindow()
 	rl.SetTargetFPS(60)
 
@@ -38,7 +38,7 @@ main :: proc() {
 		handle_input(&mu_ctx)
 
 		mu.begin(&mu_ctx)
-		if mu.window(&mu_ctx, "AST Projection", {10, 40, 780, 430}) {
+		if mu.window(&mu_ctx, "AST Projection", {10, 40, 1080, 550}) {
 			project_ast(&mu_ctx, rental_ast)
 		}
 		mu.end(&mu_ctx)
