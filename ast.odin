@@ -2,6 +2,7 @@ package main
 
 import "core:fmt"
 import "core:mem"
+import "core:strconv"
 
 Concept :: enum {
 	Record_Type,
@@ -228,6 +229,25 @@ resolve_reference :: proc(ref: Ast_Reference, root: ^Ast_Object) -> ^Ast_Object 
 collect_attributes :: proc(record: ^Ast_Object) -> []^Ast_Object {
 	children := setting_children(record, "attributes")
 	return children[:]
+}
+
+find_max_id :: proc(obj: ^Ast_Object) -> int {
+	if obj == nil do return 0
+	max_val, _ := strconv.parse_int(obj.id)
+	for _, val in obj.settings {
+		switch v in val {
+		case ^Ast_Object:
+			child_max := find_max_id(v)
+			if child_max > max_val do max_val = child_max
+		case [dynamic]^Ast_Object:
+			for child in v {
+				child_max := find_max_id(child)
+				if child_max > max_val do max_val = child_max
+			}
+		case string, bool, int, f64, Ast_Reference:
+		}
+	}
+	return max_val
 }
 
 // --- private helpers ---

@@ -2,6 +2,7 @@ package main
 
 import "core:fmt"
 import "core:mem"
+import "core:os"
 import "core:unicode/utf8"
 
 import rl "vendor:raylib"
@@ -19,11 +20,22 @@ main :: proc() {
 	mem.arena_init(&ast_arena, ast_buf[:])
 	ast_allocator = mem.arena_allocator(&ast_arena)
 
-	// Build and print the initial AST
-	rental_ast = build_rental_ast(ast_allocator)
-	fmt.println("=== Rental AST ===")
+	// Try to load AST from file, fall back to building default
+	if os.exists(AST_FILE_PATH) {
+		loaded, ok := load_ast_from_file(AST_FILE_PATH, ast_allocator)
+		if ok {
+			rental_ast = loaded
+			next_id = find_max_id(rental_ast)
+			fmt.println("Loaded AST from", AST_FILE_PATH)
+		} else {
+			rental_ast = build_rental_ast(ast_allocator)
+			fmt.println("Failed to load, using default AST")
+		}
+	} else {
+		rental_ast = build_rental_ast(ast_allocator)
+		fmt.println("No save file found, using default AST")
+	}
 	print_ast(rental_ast)
-	fmt.println("=== End AST ===")
 
 	rl.InitWindow(1100, 600, "LWB Odin")
 	defer rl.CloseWindow()

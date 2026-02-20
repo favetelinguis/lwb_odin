@@ -45,6 +45,15 @@ init_editor_state :: proc() {
 	buffer_pool.bool_index = make(map[Buffer_Key]int)
 }
 
+reset_editor_state :: proc() {
+	buffer_pool.text_count = 0
+	buffer_pool.number_count = 0
+	buffer_pool.bool_count = 0
+	clear(&buffer_pool.text_index)
+	clear(&buffer_pool.number_index)
+	clear(&buffer_pool.bool_index)
+}
+
 // ---------- Buffer accessors ----------
 
 get_text_buffer :: proc(obj: ^Ast_Object, key: string) -> ^Text_Buffer {
