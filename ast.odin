@@ -9,11 +9,36 @@ Concept :: enum {
 	Data_Attribute,
 	Number,
 	Attribute_Reference,
-	// Future milestones:
 	Binary_Expression,
 	Placeholder,
+	// Future milestones:
 	Business_Rule,
 	Increment_Effect,
+}
+
+Operator :: enum {
+	Add,
+	Subtract,
+	Multiply,
+	Divide,
+}
+
+operator_symbol :: proc(op: Operator) -> string {
+	switch op {
+	case .Add:      return "+"
+	case .Subtract: return "-"
+	case .Multiply: return "*"
+	case .Divide:   return "/"
+	}
+	return "?"
+}
+
+operator_precedence :: proc(op: Operator) -> int {
+	switch op {
+	case .Add, .Subtract:      return 1
+	case .Multiply, .Divide:   return 2
+	}
+	return 0
 }
 
 Ast_Reference :: struct {
@@ -132,6 +157,24 @@ print_ast :: proc(obj: ^Ast_Object, indent: int = 0) {
 	}
 }
 
+make_placeholder :: proc(allocator: mem.Allocator) -> ^Ast_Object {
+	return make_ast_object(.Placeholder, allocator)
+}
+
+make_number_literal :: proc(value: f64, allocator: mem.Allocator) -> ^Ast_Object {
+	obj := make_ast_object(.Number, allocator)
+	obj.settings["value"] = value
+	return obj
+}
+
+make_binary_expression :: proc(left: ^Ast_Object, right: ^Ast_Object, op: Operator, allocator: mem.Allocator) -> ^Ast_Object {
+	obj := make_ast_object(.Binary_Expression, allocator)
+	obj.settings["left"] = left
+	obj.settings["right"] = right
+	obj.settings["operator"] = int(op)
+	return obj
+}
+
 build_rental_ast :: proc(allocator: mem.Allocator) -> ^Ast_Object {
 	// Record Type: Rental
 	rental := make_ast_object(.Record_Type, allocator)
@@ -158,14 +201,27 @@ build_rental_ast :: proc(allocator: mem.Allocator) -> ^Ast_Object {
 	initial_discount.settings["value"] = int(0)
 	attr2.settings["initial value"] = initial_discount
 
-	// Attribute 3: rental price after discount (amount), initial value = ref to attr1
+	// Attribute 3: rental price after discount (amount), computed:
+	// rental_price_before_discount * (1 - discount / 100)
 	attr3 := make_ast_object(.Data_Attribute, allocator)
 	attr3.settings["name"] = "rental price after discount"
 	attr3.settings["type"] = "amount"
-	attr_ref := make_ast_object(.Attribute_Reference, allocator)
-	attr_ref.settings["attribute"] = Ast_Reference{ref = attr1.id}
-	attr3.settings["initial value"] = attr_ref
-	attr3.settings["value_kind"] = "reference"
+	attr3.settings["value_kind"] = "computed"
+
+	ref_price := make_ast_object(.Attribute_Reference, allocator)
+	ref_price.settings["attribute"] = Ast_Reference{ref = attr1.id}
+
+	ref_discount := make_ast_object(.Attribute_Reference, allocator)
+	ref_discount.settings["attribute"] = Ast_Reference{ref = attr2.id}
+
+	// discount / 100
+	div_expr := make_binary_expression(ref_discount, make_number_literal(100.0, allocator), .Divide, allocator)
+	// 1 - discount / 100
+	sub_expr := make_binary_expression(make_number_literal(1.0, allocator), div_expr, .Subtract, allocator)
+	// rental_price_before_discount * (1 - discount / 100)
+	full_expr := make_binary_expression(ref_price, sub_expr, .Multiply, allocator)
+
+	attr3.settings["initial value"] = full_expr
 
 	// Build children list
 	attributes := make([dynamic]^Ast_Object, allocator = allocator)

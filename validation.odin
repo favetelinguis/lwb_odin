@@ -36,7 +36,12 @@ collect_issues_recursive :: proc(obj: ^Ast_Object, root: ^Ast_Object, issues: ^[
 		}
 	case .Attribute_Reference:
 		check_reference(obj, root, issues)
-	case .Number, .Binary_Expression, .Placeholder, .Business_Rule, .Increment_Effect:
+	case .Binary_Expression:
+		left := setting_child(obj, "left")
+		right := setting_child(obj, "right")
+		if left != nil do collect_issues_recursive(left, root, issues)
+		if right != nil do collect_issues_recursive(right, root, issues)
+	case .Number, .Placeholder, .Business_Rule, .Increment_Effect:
 		// No validation rules for these yet
 	}
 }

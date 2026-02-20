@@ -80,12 +80,20 @@ generate_default_proc :: proc(b: ^strings.Builder, obj: ^Ast_Object) {
 	attrs := setting_children(obj, "attributes")
 	for attr in attrs {
 		value_kind := setting_string(attr, "value_kind")
-		if value_kind == "computed" do continue
 
 		initial := setting_child(attr, "initial value")
 		if initial == nil do continue
 
 		attr_name := sanitize_name(setting_string(attr, "name"))
+
+		if value_kind == "computed" {
+			strings.write_string(b, "\t\t")
+			strings.write_string(b, attr_name)
+			strings.write_string(b, " = ")
+			generate_expression(b, initial)
+			strings.write_string(b, ",  // computed\n")
+			continue
+		}
 
 		if value_kind == "reference" {
 			if initial.concept == .Attribute_Reference {
@@ -159,6 +167,58 @@ generate_default_proc :: proc(b: ^strings.Builder, obj: ^Ast_Object) {
 
 	strings.write_string(b, "\t}\n")
 	strings.write_string(b, "}\n")
+}
+
+generate_expression :: proc(b: ^strings.Builder, expr: ^Ast_Object) {
+	if expr == nil {
+		strings.write_string(b, "0")
+		return
+	}
+
+	switch expr.concept {
+	case .Number:
+		raw_val, has := expr.settings["value"]
+		if !has {
+			strings.write_string(b, "0")
+			return
+		}
+		switch v in raw_val {
+		case int:
+			strings.write_string(b, fmt.tprintf("%d", v))
+		case f64:
+			strings.write_string(b, fmt.tprintf("%g", v))
+		case bool, string, ^Ast_Object, [dynamic]^Ast_Object, Ast_Reference:
+			strings.write_string(b, "0")
+		}
+
+	case .Attribute_Reference:
+		ref := setting_reference(expr, "attribute")
+		target := resolve_reference(ref, rental_ast)
+		if target != nil {
+			strings.write_string(b, "self.")
+			strings.write_string(b, sanitize_name(setting_string(target, "name")))
+		} else {
+			strings.write_string(b, "0")
+		}
+
+	case .Binary_Expression:
+		left := setting_child(expr, "left")
+		right := setting_child(expr, "right")
+		op := Operator(setting_int(expr, "operator"))
+		strings.write_string(b, "(")
+		generate_expression(b, left)
+		strings.write_string(b, " ")
+		strings.write_string(b, operator_symbol(op))
+		strings.write_string(b, " ")
+		generate_expression(b, right)
+		strings.write_string(b, ")")
+
+	case .Placeholder:
+		strings.write_string(b, "0")
+
+	case .Record_Type, .Data_Attribute, .Business_Rule, .Increment_Effect:
+		strings.write_string(b, "0")
+	}
 }
 
 save_generated_code :: proc(root: ^Ast_Object) {

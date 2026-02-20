@@ -106,11 +106,13 @@ project_attribute :: proc(ctx: ^mu.Context, obj: ^Ast_Object, parent: ^Ast_Objec
 				old_kind := setting_string(obj, "value_kind")
 				obj.settings["value_kind"] = k
 				// When switching kinds, replace the initial value object
-				if k == "reference" && old_kind != "reference" {
+				if k == "computed" && old_kind != "computed" {
+					obj.settings["initial value"] = make_placeholder(ast_allocator)
+				} else if k == "reference" && old_kind != "reference" {
 					ref_obj := make_ast_object(.Attribute_Reference, ast_allocator)
 					ref_obj.settings["attribute"] = Ast_Reference{}
 					obj.settings["initial value"] = ref_obj
-				} else if k != "reference" && old_kind == "reference" {
+				} else if k == "initial" && old_kind != "initial" {
 					num_obj := make_ast_object(.Number, ast_allocator)
 					num_obj.settings["value"] = f64(0.0)
 					obj.settings["initial value"] = num_obj
@@ -120,9 +122,14 @@ project_attribute :: proc(ctx: ^mu.Context, obj: ^Ast_Object, parent: ^Ast_Objec
 		}
 	}
 
-	// Initial value / computed placeholder / reference column
+	// Initial value / computed expression / reference column
 	if value_kind == "computed" {
-		mu.label(ctx, "\u27E8expression\u27E9")
+		initial := setting_child(obj, "initial value")
+		if initial != nil {
+			project_expression(ctx, initial, parent)
+		} else {
+			mu.label(ctx, "\u27E8expression\u27E9")
+		}
 	} else {
 		attr_type := setting_string(obj, "type")
 		initial := setting_child(obj, "initial value")
@@ -164,6 +171,81 @@ project_attribute :: proc(ctx: ^mu.Context, obj: ^Ast_Object, parent: ^Ast_Objec
 	}
 
 	return false
+}
+
+// Recursive expression projection (read-only)
+project_expression :: proc(ctx: ^mu.Context, expr: ^Ast_Object, parent: ^Ast_Object) {
+	if expr == nil {
+		mu.label(ctx, "<nil>")
+		return
+	}
+
+	switch expr.concept {
+	case .Placeholder:
+		old_text := ctx.style.colors[.TEXT]
+		ctx.style.colors[.TEXT] = {140, 140, 140, 255}
+		mu.label(ctx, "\u27E8expression\u27E9")
+		ctx.style.colors[.TEXT] = old_text
+
+	case .Number:
+		val := setting_f64(expr, "value")
+		mu.label(ctx, fmt.tprintf("%g", val))
+
+	case .Attribute_Reference:
+		ref := setting_reference(expr, "attribute")
+		if len(ref.ref) == 0 {
+			mu.label(ctx, "(no ref)")
+		} else {
+			target := resolve_reference(ref, rental_ast)
+			if target != nil {
+				name := setting_string(target, "name")
+				old_text := ctx.style.colors[.TEXT]
+				ctx.style.colors[.TEXT] = {80, 180, 80, 255}
+				mu.label(ctx, name if len(name) > 0 else "(unnamed)")
+				ctx.style.colors[.TEXT] = old_text
+			} else {
+				mu.label(ctx, fmt.tprintf("(dangling: %s)", ref.ref))
+			}
+		}
+
+	case .Binary_Expression:
+		left := setting_child(expr, "left")
+		right := setting_child(expr, "right")
+		op := Operator(setting_int(expr, "operator"))
+
+		// Check if we need parentheses around children
+		project_expr_child(ctx, left, op, parent)
+		old_text := ctx.style.colors[.TEXT]
+		ctx.style.colors[.TEXT] = {200, 200, 100, 255}
+		mu.label(ctx, operator_symbol(op))
+		ctx.style.colors[.TEXT] = old_text
+		project_expr_child(ctx, right, op, parent)
+
+	case .Record_Type, .Data_Attribute, .Business_Rule, .Increment_Effect:
+		mu.label(ctx, fmt.tprintf("<%v>", expr.concept))
+	}
+}
+
+// Project an expression child, adding parentheses if needed for precedence
+project_expr_child :: proc(ctx: ^mu.Context, child: ^Ast_Object, parent_op: Operator, root_parent: ^Ast_Object) {
+	if child == nil {
+		mu.label(ctx, "<nil>")
+		return
+	}
+	needs_parens := false
+	if child.concept == .Binary_Expression {
+		child_op := Operator(setting_int(child, "operator"))
+		if operator_precedence(child_op) < operator_precedence(parent_op) {
+			needs_parens = true
+		}
+	}
+	if needs_parens {
+		mu.label(ctx, "(")
+		project_expression(ctx, child, root_parent)
+		mu.label(ctx, ")")
+	} else {
+		project_expression(ctx, child, root_parent)
+	}
 }
 
 // Type selection dropdown
