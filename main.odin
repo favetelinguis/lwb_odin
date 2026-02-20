@@ -9,9 +9,6 @@ import mu "vendor:microui"
 
 // Global state
 mu_ctx: mu.Context
-input_buf: [256]u8
-input_len: int
-output_text: string
 rental_ast: ^Ast_Object
 
 main :: proc() {
@@ -39,17 +36,8 @@ main :: proc() {
 		handle_input(&mu_ctx)
 
 		mu.begin(&mu_ctx)
-		if mu.window(&mu_ctx, "Demo", {50, 50, 300, 300}) {
-			mu.layout_row(&mu_ctx, {-1}, 25)
-			mu.label(&mu_ctx, "Enter some text:")
-			mu.layout_row(&mu_ctx, {-1}, 25)
-			mu.textbox(&mu_ctx, input_buf[:], &input_len)
-			mu.layout_row(&mu_ctx, {-1}, 25)
-			if .SUBMIT in mu.button(&mu_ctx, "Submit") {
-				output_text = fmt.tprintf("%s", string(input_buf[:input_len]))
-			}
-			mu.layout_row(&mu_ctx, {-1}, 25)
-			mu.label(&mu_ctx, output_text if len(output_text) > 0 else " ")
+		if mu.window(&mu_ctx, "AST Projection", {10, 40, 780, 430}) {
+			project_ast(&mu_ctx, rental_ast)
 		}
 		mu.end(&mu_ctx)
 
