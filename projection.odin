@@ -1,6 +1,7 @@
 package main
 
 import "core:fmt"
+import "core:strconv"
 import mu "vendor:microui"
 
 // Dispatch projection based on AST concept
@@ -35,7 +36,7 @@ project_record_type :: proc(ctx: ^mu.Context, obj: ^Ast_Object) {
 	ast_textbox(ctx, obj, "name")
 
 	// Table header
-	mu.layout_row(ctx, {180, 100, 90, 200, 25}, 25)
+	mu.layout_row(ctx, {180, 100, 90, 300, 25}, 25)
 	old_text2 := ctx.style.colors[.TEXT]
 	ctx.style.colors[.TEXT] = {150, 150, 150, 255}
 	mu.label(ctx, "Name")
@@ -77,7 +78,7 @@ project_attribute :: proc(ctx: ^mu.Context, obj: ^Ast_Object, parent: ^Ast_Objec
 	mu.push_id(ctx, obj.id)
 	defer mu.pop_id(ctx)
 
-	mu.layout_row(ctx, {180, 100, 90, 200, 25}, 25)
+	mu.layout_row(ctx, {180, 100, 90, 300, 25}, 25)
 
 	// Editable name — red background if there's an issue
 	name_has_issue := has_issue(obj, "name")
@@ -126,7 +127,7 @@ project_attribute :: proc(ctx: ^mu.Context, obj: ^Ast_Object, parent: ^Ast_Objec
 	if value_kind == "computed" {
 		initial := setting_child(obj, "initial value")
 		if initial != nil {
-			project_expression(ctx, initial, parent)
+			project_expression(ctx, initial, Parent_Info{obj, "initial value"}, Parent_Info{})
 		} else {
 			mu.label(ctx, "\u27E8expression\u27E9")
 		}
@@ -173,53 +174,46 @@ project_attribute :: proc(ctx: ^mu.Context, obj: ^Ast_Object, parent: ^Ast_Objec
 	return false
 }
 
-// Recursive expression projection (read-only)
-project_expression :: proc(ctx: ^mu.Context, expr: ^Ast_Object, parent: ^Ast_Object) {
+// Recursive expression projection (interactive)
+project_expression :: proc(ctx: ^mu.Context, expr: ^Ast_Object, parent_info: Parent_Info, grandparent_info: Parent_Info) {
 	if expr == nil {
 		mu.label(ctx, "<nil>")
 		return
 	}
 
+	mu.push_id(ctx, expr.id)
+	defer mu.pop_id(ctx)
+
 	switch expr.concept {
 	case .Placeholder:
-		old_text := ctx.style.colors[.TEXT]
-		ctx.style.colors[.TEXT] = {140, 140, 140, 255}
-		mu.label(ctx, "\u27E8expression\u27E9")
-		ctx.style.colors[.TEXT] = old_text
+		project_placeholder_button(ctx, expr, parent_info)
 
 	case .Number:
-		val := setting_f64(expr, "value")
-		mu.label(ctx, fmt.tprintf("%g", val))
+		project_expr_number_edit(ctx, expr)
+		project_expr_delete_button(ctx, parent_info)
+		project_side_transform_button(ctx, expr, parent_info, grandparent_info)
 
 	case .Attribute_Reference:
-		ref := setting_reference(expr, "attribute")
-		if len(ref.ref) == 0 {
-			mu.label(ctx, "(no ref)")
-		} else {
-			target := resolve_reference(ref, rental_ast)
-			if target != nil {
-				name := setting_string(target, "name")
-				old_text := ctx.style.colors[.TEXT]
-				ctx.style.colors[.TEXT] = {80, 180, 80, 255}
-				mu.label(ctx, name if len(name) > 0 else "(unnamed)")
-				ctx.style.colors[.TEXT] = old_text
-			} else {
-				mu.label(ctx, fmt.tprintf("(dangling: %s)", ref.ref))
-			}
-		}
+		project_expr_attr_ref(ctx, expr)
+		project_expr_delete_button(ctx, parent_info)
+		project_side_transform_button(ctx, expr, parent_info, grandparent_info)
 
 	case .Binary_Expression:
 		left := setting_child(expr, "left")
 		right := setting_child(expr, "right")
 		op := Operator(setting_int(expr, "operator"))
 
-		// Check if we need parentheses around children
-		project_expr_child(ctx, left, op, parent)
+		left_parent := Parent_Info{expr, "left"}
+		right_parent := Parent_Info{expr, "right"}
+
+		project_expr_child(ctx, left, op, left_parent, parent_info)
 		old_text := ctx.style.colors[.TEXT]
 		ctx.style.colors[.TEXT] = {200, 200, 100, 255}
 		mu.label(ctx, operator_symbol(op))
 		ctx.style.colors[.TEXT] = old_text
-		project_expr_child(ctx, right, op, parent)
+		project_expr_child(ctx, right, op, right_parent, parent_info)
+
+		project_expr_delete_button(ctx, parent_info)
 
 	case .Record_Type, .Data_Attribute, .Business_Rule, .Increment_Effect:
 		mu.label(ctx, fmt.tprintf("<%v>", expr.concept))
@@ -227,7 +221,7 @@ project_expression :: proc(ctx: ^mu.Context, expr: ^Ast_Object, parent: ^Ast_Obj
 }
 
 // Project an expression child, adding parentheses if needed for precedence
-project_expr_child :: proc(ctx: ^mu.Context, child: ^Ast_Object, parent_op: Operator, root_parent: ^Ast_Object) {
+project_expr_child :: proc(ctx: ^mu.Context, child: ^Ast_Object, parent_op: Operator, parent_info: Parent_Info, grandparent_info: Parent_Info) {
 	if child == nil {
 		mu.label(ctx, "<nil>")
 		return
@@ -241,10 +235,110 @@ project_expr_child :: proc(ctx: ^mu.Context, child: ^Ast_Object, parent_op: Oper
 	}
 	if needs_parens {
 		mu.label(ctx, "(")
-		project_expression(ctx, child, root_parent)
+		project_expression(ctx, child, parent_info, grandparent_info)
 		mu.label(ctx, ")")
 	} else {
-		project_expression(ctx, child, root_parent)
+		project_expression(ctx, child, parent_info, grandparent_info)
+	}
+}
+
+// Clickable placeholder — opens popup to insert Number or Attribute_Reference
+project_placeholder_button :: proc(ctx: ^mu.Context, expr: ^Ast_Object, parent_info: Parent_Info) {
+	popup_name := fmt.tprintf("ph_%s", expr.id)
+	old_text := ctx.style.colors[.TEXT]
+	ctx.style.colors[.TEXT] = {140, 140, 140, 255}
+	if .SUBMIT in mu.button(ctx, "\u27E8expr\u27E9", opt = {.ALIGN_CENTER}) {
+		mu.open_popup(ctx, popup_name)
+	}
+	ctx.style.colors[.TEXT] = old_text
+
+	if mu.popup(ctx, popup_name) {
+		mu.layout_row(ctx, {160}, 25)
+		// Option: insert a number literal
+		if .SUBMIT in mu.button(ctx, "Number (0)", opt = {.ALIGN_CENTER}) {
+			parent_info.object.settings[parent_info.setting_key] = make_number_literal(0.0, ast_allocator)
+			mu.get_container(ctx, popup_name).open = false
+		}
+		// Options: insert attribute references
+		attrs := collect_attributes(rental_ast)
+		for attr in attrs {
+			name := setting_string(attr, "name")
+			display := name if len(name) > 0 else "(unnamed)"
+			if .SUBMIT in mu.button(ctx, fmt.tprintf("@ %s", display), opt = {.ALIGN_CENTER}) {
+				ref_obj := make_ast_object(.Attribute_Reference, ast_allocator)
+				ref_obj.settings["attribute"] = Ast_Reference{ref = attr.id}
+				parent_info.object.settings[parent_info.setting_key] = ref_obj
+				mu.get_container(ctx, popup_name).open = false
+			}
+		}
+	}
+}
+
+// Editable number in expression context — inline textbox
+project_expr_number_edit :: proc(ctx: ^mu.Context, expr: ^Ast_Object) {
+	buf := get_text_buffer(expr, "value")
+
+	id := mu.get_id(ctx, "num_edit")
+
+	// Sync from AST when not focused
+	if ctx.focus_id != id {
+		val := setting_f64(expr, "value")
+		sync_text_from_ast(buf, fmt.tprintf("%g", val))
+	}
+
+	r := mu.layout_next(ctx)
+	res := mu.textbox_raw(ctx, buf.buf[:], &buf.len, id, r)
+
+	if .SUBMIT in res || .CHANGE in res {
+		text := string(buf.buf[:buf.len])
+		if parsed, ok := strconv.parse_f64(text); ok {
+			expr.settings["value"] = parsed
+		}
+	}
+}
+
+// Attribute reference display in expression context
+project_expr_attr_ref :: proc(ctx: ^mu.Context, expr: ^Ast_Object) {
+	ref := setting_reference(expr, "attribute")
+	if len(ref.ref) == 0 {
+		mu.label(ctx, "(no ref)")
+	} else {
+		target := resolve_reference(ref, rental_ast)
+		if target != nil {
+			name := setting_string(target, "name")
+			old_text := ctx.style.colors[.TEXT]
+			ctx.style.colors[.TEXT] = {80, 180, 80, 255}
+			mu.label(ctx, name if len(name) > 0 else "(unnamed)")
+			ctx.style.colors[.TEXT] = old_text
+		} else {
+			mu.label(ctx, fmt.tprintf("(dangling: %s)", ref.ref))
+		}
+	}
+}
+
+// Small "x" delete button next to expression nodes
+project_expr_delete_button :: proc(ctx: ^mu.Context, parent_info: Parent_Info) {
+	if parent_info.object == nil do return
+	if .SUBMIT in mu.button(ctx, "x") {
+		delete_expression(parent_info, ast_allocator)
+	}
+}
+
+// Side transform button — opens popup to choose operator
+project_side_transform_button :: proc(ctx: ^mu.Context, expr: ^Ast_Object, parent_info: Parent_Info, grandparent_info: Parent_Info) {
+	if parent_info.object == nil do return
+	popup_name := fmt.tprintf("st_%s", expr.id)
+	if .SUBMIT in mu.button(ctx, "op") {
+		mu.open_popup(ctx, popup_name)
+	}
+	if mu.popup(ctx, popup_name) {
+		mu.layout_row(ctx, {80}, 25)
+		for op in Operator {
+			if .SUBMIT in mu.button(ctx, operator_symbol(op), opt = {.ALIGN_CENTER}) {
+				side_transform(expr, op, parent_info, grandparent_info, ast_allocator)
+				mu.get_container(ctx, popup_name).open = false
+			}
+		}
 	}
 }
 

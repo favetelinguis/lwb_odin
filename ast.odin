@@ -175,6 +175,35 @@ make_binary_expression :: proc(left: ^Ast_Object, right: ^Ast_Object, op: Operat
 	return obj
 }
 
+delete_expression :: proc(parent_info: Parent_Info, allocator: mem.Allocator) {
+	parent_info.object.settings[parent_info.setting_key] = make_placeholder(allocator)
+}
+
+side_transform :: proc(
+	expr: ^Ast_Object,
+	op: Operator,
+	parent_info: Parent_Info,
+	grandparent_info: Parent_Info,
+	allocator: mem.Allocator,
+) {
+	placeholder := make_placeholder(allocator)
+	// Check if we need to wrap the parent instead (lower/equal precedence on right child)
+	if parent_info.object != nil &&
+	   parent_info.object.concept == .Binary_Expression &&
+	   parent_info.setting_key == "right" {
+		parent_op := Operator(setting_int(parent_info.object, "operator"))
+		if operator_precedence(op) <= operator_precedence(parent_op) {
+			// Wrap the entire parent binary expression
+			new_bin := make_binary_expression(parent_info.object, placeholder, op, allocator)
+			grandparent_info.object.settings[grandparent_info.setting_key] = new_bin
+			return
+		}
+	}
+	// Default: wrap just this expression
+	new_bin := make_binary_expression(expr, placeholder, op, allocator)
+	parent_info.object.settings[parent_info.setting_key] = new_bin
+}
+
 build_rental_ast :: proc(allocator: mem.Allocator) -> ^Ast_Object {
 	// Record Type: Rental
 	rental := make_ast_object(.Record_Type, allocator)

@@ -3,6 +3,13 @@ package main
 import "core:strings"
 import mu "vendor:microui"
 
+// ---------- Parent tracking for expression editing ----------
+
+Parent_Info :: struct {
+	object:      ^Ast_Object,
+	setting_key: string,
+}
+
 // ---------- Constants ----------
 
 ATTRIBUTE_TYPES :: [?]string{"amount", "percentage", "date range", "boolean"}
