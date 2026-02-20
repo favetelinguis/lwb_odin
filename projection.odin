@@ -59,13 +59,16 @@ project_record_type :: proc(ctx: ^mu.Context, obj: ^Ast_Object) {
 		}
 	}
 
-	// Add Attribute + Save buttons
-	mu.layout_row(ctx, {150, 150}, 25)
+	// Add Attribute + Save + Generate buttons
+	mu.layout_row(ctx, {150, 150, 150}, 25)
 	if .SUBMIT in mu.button(ctx, "+ Add Attribute") {
 		add_attribute(obj)
 	}
 	if .SUBMIT in mu.button(ctx, "Save to File") {
 		save_ast_to_file(rental_ast, AST_FILE_PATH)
+	}
+	if .SUBMIT in mu.button(ctx, "Generate Code") {
+		save_generated_code(rental_ast)
 	}
 }
 
